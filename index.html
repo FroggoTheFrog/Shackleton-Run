@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Shackleton Run - Dash Style</title>
+    <style>
+        body, html { 
+            margin: 0; padding: 0; width: 100%; height: 100%; 
+            overflow: hidden; background: #e0f7fa; font-family: 'Arial Black', Gadget, sans-serif; 
+            image-rendering: pixelated; 
+        }
+        
+        .ui-container {
+            position: absolute; top: 20px; left: 0; width: 100%;
+            display: none; justify-content: space-between; padding: 0 20px;
+            box-sizing: border-box; z-index: 10; pointer-events: none;
+        }
+        .score-text { font-size: 28px; color: #006064; text-shadow: 2px 2px 0px #fff; }
+        
+        canvas { display: block; background: #fff; }
+
+        #startScreen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: #e0f7fa url('start_bg.png') no-repeat center center;
+            background-size: cover;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 20;
+        }
+
+        #gameTitle {
+            font-size: 60px; color: #006064; text-transform: uppercase;
+            text-shadow: 4px 4px 0px #b2ebf2; margin-bottom: 40px; text-align: center;
+        }
+
+        #playButton {
+            padding: 20px 50px; font-size: 30px; background: #00838f;
+            color: white; border: none; border-radius: 50px; cursor: pointer;
+            box-shadow: 0px 10px 0px #006064; transition: all 0.1s; text-transform: uppercase;
+        }
+
+        #playButton:active { transform: translateY(5px); box-shadow: 0px 5px 0px #006064; }
+    </style>
+</head>
+<body>
+
+    <div id="startScreen">
+        <div id="gameTitle">Shackleton<br>Run</div>
+        <button id="playButton">Spielen</button>
+    </div>
+
+    <div class="ui-container" id="inGameUI">
+        <div class="score-text">Highscore: <span id="highScoreLabel">0</span></div>
+        <div class="score-text">Punkte: <span id="scoreLabel">0</span></div>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const startScreen = document.getElementById("startScreen");
+        const playButton = document.getElementById("playButton");
+        const inGameUI = document.getElementById("inGameUI");
+
+        const spriteSheet = new Image(); spriteSheet.src = 'shackleton_spritesheet.png'; 
+        const bgImage = new Image(); bgImage.src = 'background.png';
+        const obsImage = new Image(); obsImage.src = 'block.png';
+        const obsImageLong = new Image(); obsImageLong.src = 'block_long.png';
+        const spikeImage = new Image(); spikeImage.src = 'spike.png';
+        const groundImage = new Image(); groundImage.src = 'ground.png';
+
+        let scale = 1;
+        const cols = 5; 
+        const rows = 2; 
+        let currentFrame = 0, frameTimer = 0, frameSpeed = 6;
+        let gameState = "START";
+        let highScore = localStorage.getItem("shackletonHS") || 0;
+        document.getElementById("highScoreLabel").innerText = highScore;
+
+        let score = 0, obstacles = [], nextTimer = 0;
+        let gameSpeed = 5.5; 
+        let player = { x: 50, y: 0, w: 60, h: 60, dy: 0, grounded: false };
+        const gravity = 0.7;
+        let dustParticles = [];
+
+        // --- NEU: DIESE VARIABLE TRACKT DAS HALTEN ---
+        let isPressing = false; 
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            scale = canvas.height / 200; 
+            player.w = 60 * scale; player.h = 60 * scale;
+            player.x = 50 * scale;
+            if (player.grounded) player.y = canvas.height - player.h - (10 * scale);
+        }
+        window.addEventListener('resize', resize);
+
+        function update() {
+            if (gameState !== "PLAYING") return;
+            
+            let currentGravity = gravity * scale;
+            let currentSpeed = gameSpeed * scale;
+            gameSpeed += 0.002;
+
+            const groundLineY = canvas.height - (10 * scale);
+            const playerGroundY = groundLineY - player.h;
+
+            // --- NEU: GEOMETRY DASH MECHANIK ---
+            // Wenn gedrückt gehalten wird und der Spieler landet -> Sofort wieder springen
+            if (isPressing && player.grounded) {
+                player.dy = -13.5 * scale;
+                player.grounded = false;
+            }
+
+            if (player.grounded) {
+                frameTimer++;
+                if (frameTimer >= frameSpeed) {
+                    frameTimer = 0;
+                    currentFrame = (currentFrame + 1) % 5;
+                }
+                if (Math.random() > 0.5) {
+                    dustParticles.push({
+                        x: player.x + player.w * 0.2,
+                        y: player.y + player.h - (2 * scale),
+                        vx: - (Math.random() * 2 + 1) * scale,
+                        vy: - (Math.random() * 1) * scale,
+                        size: (Math.random() * 3 + 1) * scale,
+                        life: 1.0
+                    });
+                }
+            } else { 
+                currentFrame = 5;
+            }
+
+            for (let i = dustParticles.length - 1; i >= 0; i--) {
+                let p = dustParticles[i];
+                p.x += p.vx; p.y += p.vy; p.life -= 0.05;
+                if (p.life <= 0) dustParticles.splice(i, 1);
+            }
+
+            player.dy += currentGravity;
+            player.y += player.dy;
+            if (player.y > playerGroundY) { player.y = playerGroundY; player.dy = 0; player.grounded = true; }
+
+            nextTimer--;
+            if (nextTimer <= 0) {
+                let type = Math.random() > 0.45 ? 'bottom' : 'top';
+                let subType = 'NORMAL';
+                let obsW = 42 * scale; 
+                let obsH = (50 + Math.random() * 45) * scale;
+                if (type === 'bottom') {
+                    let isLong = Math.random() > 0.7;
+                    subType = isLong ? 'LONG' : 'NORMAL';
+                    obsW = (isLong ? 85 : 45) * scale;
+                    obsH = 45 * scale;
+                }
+                let lastObs = obstacles[obstacles.length - 1];
+                if (!lastObs || (canvas.width - lastObs.x > 90 * scale)) {
+                    let obsY = type === 'top' ? 0 : groundLineY - obsH;
+                    obstacles.push({ x: canvas.width, y: obsY, w: obsW, h: obsH, type: type, subType: subType });
+                    nextTimer = (45 + Math.random() * 60) / (gameSpeed / 5);
+                } else { nextTimer = 2; }
+            }
+
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let o = obstacles[i]; o.x -= currentSpeed;
+                let pLimit = 18 * scale; 
+                if (player.x + pLimit < o.x + o.w && player.x + player.w - pLimit > o.x && 
+                    player.y + pLimit < o.y + o.h && player.y + player.h - pLimit > o.y) {
+                    if(score > highScore) {
+                        highScore = score;
+                        localStorage.setItem("shackletonHS", highScore);
+                    }
+                    gameState = "GAMEOVER";
+                }
+                if (o.x + o.w < 0) { obstacles.splice(i, 1); score += 10; document.getElementById("scoreLabel").innerText = score; }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (bgImage.complete && bgImage.width > 0) ctx.drawImage(bgImage, 0, 0, canvas.width, canvas.height);
+
+            const gH = 10 * scale;
+            const gW = gH * 2;
+            if (groundImage.complete && groundImage.width > 0) {
+                for(let i=0; i<canvas.width; i+=gW) ctx.drawImage(groundImage, i, canvas.height - gH, gW + 1, gH);
+            } else {
+                ctx.fillStyle = "#eee"; ctx.fillRect(0, canvas.height - gH, canvas.width, gH);
+            }
+
+            ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+            dustParticles.forEach(p => { ctx.globalAlpha = p.life; ctx.fillRect(p.x, p.y, p.size, p.size); });
+            ctx.globalAlpha = 1.0;
+
+            obstacles.forEach(o => {
+                let img = o.type === 'top' ? spikeImage : (o.subType === 'LONG' ? obsImageLong : obsImage);
+                if (img.complete && img.width > 0) {
+                    ctx.drawImage(img, o.x, o.y, o.w, o.h);
+                } else {
+                    ctx.fillStyle = o.type === 'top' ? "#0984e3" : (o.subType === 'LONG' ? "#2d3436" : "#636e72");
+                    ctx.fillRect(o.x, o.y, o.w, o.h);
+                }
+            });
+
+            if (spriteSheet.complete && spriteSheet.width > 0) {
+                const fW = spriteSheet.width / cols, fH = spriteSheet.height / rows;
+                const col = currentFrame % cols, row = Math.floor(currentFrame / cols);
+                ctx.drawImage(spriteSheet, col * fW, row * fH, fW, fH, player.x, player.y, player.w, player.h);
+            }
+
+            if (gameState === "GAMEOVER") {
+                ctx.fillStyle = "rgba(0,0,0,0.7)"; ctx.fillRect(0,0, canvas.width, canvas.height);
+                ctx.fillStyle = "white"; ctx.font = `bold ${30 * scale}px Arial`; ctx.textAlign = "center";
+                ctx.fillText("ERWISCHT!", canvas.width/2, canvas.height/2);
+                ctx.font = `${15 * scale}px Arial`;
+                ctx.fillText("Tippen zum Neustart", canvas.width/2, canvas.height/2 + 40 * scale);
+            }
+            update();
+            requestAnimationFrame(draw);
+        }
+
+        // --- NEUE INPUT LOGIK ---
+        const startPress = (e) => {
+            if (e.type === 'touchstart') e.preventDefault();
+            
+            if (gameState === "PLAYING") {
+                isPressing = true; // Wir merken uns: Taste ist gedrückt
+                if (player.grounded) {
+                    player.dy = -13.5 * scale;
+                    player.grounded = false;
+                }
+            } else if (gameState === "GAMEOVER") {
+                resetGame();
+            }
+        };
+
+        const stopPress = () => {
+            isPressing = false; // Taste wurde losgelassen
+        };
+
+        const startGame = () => {
+            startScreen.style.display = "none";
+            inGameUI.style.display = "flex";
+            resetGame();
+        };
+
+        const resetGame = () => {
+            score = 0; obstacles = []; gameSpeed = 5.5; dustParticles = [];
+            isPressing = false;
+            document.getElementById("scoreLabel").innerText = 0; 
+            document.getElementById("highScoreLabel").innerText = highScore;
+            gameState = "PLAYING";
+        };
+
+        playButton.addEventListener("click", startGame);
+        playButton.addEventListener("touchstart", startGame);
+
+        // Events für das Drücken und Loslassen
+        canvas.addEventListener("touchstart", startPress, {passive: false});
+        canvas.addEventListener("touchend", stopPress);
+        canvas.addEventListener("mousedown", startPress);
+        canvas.addEventListener("mouseup", stopPress);
+
+        window.addEventListener("keydown", (e) => { if(e.code === "Space") startPress(e); });
+        window.addEventListener("keyup", (e) => { if(e.code === "Space") stopPress(); });
+        
+        resize(); draw();
+    </script>
+</body>
+</html>
